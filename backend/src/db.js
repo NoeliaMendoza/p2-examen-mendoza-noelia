@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 
 export async function migrateCatalog(pool) {
-  const migration = new URL('../../database/migrations/001_archivado_y_vistas.sql', import.meta.url);
-  await pool.query(await readFile(migration, 'utf8'));
+  for (const name of ['001_archivado_y_vistas.sql', '002_reservas.sql']) {
+    await pool.query(await readFile(new URL('../../database/migrations/' + name, import.meta.url), 'utf8'));
+  }
 }
 
 export function createPool() {
