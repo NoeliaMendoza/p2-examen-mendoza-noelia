@@ -5,7 +5,10 @@ const common = { title: 255, original_title: 255, release_date: 'date' };
 export const resources = {
   movies: { table: 'movie', fields: { ...common, runtime: 'number', locale: 10, available_globally: 'boolean', preview_url: 'url' } },
   shows: { table: 'tv_show', fields: { ...common, locale: 10, available_globally: 'boolean' } },
-  seasons: { table: 'season', fields: { ...common, runtime: 'number', season_number: 'number', tv_show_id: 'id' } },
+  seasons: {
+    table: 'season', fields: { ...common, runtime: 'number', season_number: 'number', tv_show_id: 'id' },
+    parent: { table: 'tv_show', column: 'tv_show_id', missing: 'La serie seleccionada no existe o está archivada.' },
+  },
 };
 
 export function identifier(value) {
@@ -43,7 +46,16 @@ function requireRow(result) {
   return result.rows[0];
 }
 
-function createRepository(pool, { table, fields }) {
+function createRepository(pool, { table, fields, parent }) {
+  // Una temporada deja de estar visible cuando su serie se archiva, aunque conserve su propio estado.
+  const parentActive = parent ? ` AND NOT EXISTS (SELECT 1 FROM public.${parent.table} p
+    WHERE p.id = ${table}.${parent.column} AND p.archived_at IS NOT NULL)` : '';
+  async function requireActiveParent(values) {
+    const entry = parent && values.find(([name]) => name === parent.column);
+    if (!entry) return;
+    const { rows } = await pool.query(`SELECT 1 FROM public.${parent.table} WHERE id = $1 AND archived_at IS NULL`, [entry[1]]);
+    if (!rows.length) throw new CatalogError(409, parent.missing);
+  }
   const columns = ['id', 'archived_at', ...Object.keys(fields).map(name => name === 'release_date' ? 'release_date::text AS release_date' : name)].join(', ');
   function parseBody(body, creating) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new CatalogError(400, 'Envía el registro en JSON.');
@@ -58,16 +70,17 @@ function createRepository(pool, { table, fields }) {
     async list(title, page, archived = false) {
       const { rows } = await pool.query(
         `SELECT ${columns} FROM public.${table}
-         WHERE (archived_at IS NOT NULL) = $3
+         WHERE (archived_at IS NOT NULL) = $3${archived ? '' : parentActive}
            AND ($1 = '' OR strpos(lower(title), lower($1)) > 0)
          ORDER BY id LIMIT 21 OFFSET $2`, [title, (page - 1) * 20, archived]);
       return { rows: rows.slice(0, 20), hasNext: rows.length > 20 };
     },
     async get(id, archived = false) {
-      return requireRow(await pool.query(`SELECT ${columns} FROM public.${table} WHERE id = $1 AND (archived_at IS NOT NULL) = $2`, [id, archived]));
+      return requireRow(await pool.query(`SELECT ${columns} FROM public.${table} WHERE id = $1 AND (archived_at IS NOT NULL) = $2${archived ? '' : parentActive}`, [id, archived]));
     },
     async create(body) {
       const values = parseBody(body, true);
+      await requireActiveParent(values);
       const names = values.map(([name]) => name).join(', ');
       const params = values.map((_, index) => '$' + (index + 1)).join(', ');
       return requireRow(await pool.query(
@@ -76,14 +89,15 @@ function createRepository(pool, { table, fields }) {
     },
     async update(id, body) {
       const values = parseBody(body, false);
+      await requireActiveParent(values);
       const setters = values.map(([name], index) => name + ' = $' + (index + 2)).join(', ');
       return requireRow(await pool.query(
         `UPDATE public.${table} SET modified_date = now(), ${setters}
-         WHERE id = $1 AND archived_at IS NULL RETURNING ${columns}`, [id, ...values.map(([, value]) => value)]));
+         WHERE id = $1 AND archived_at IS NULL${parentActive} RETURNING ${columns}`, [id, ...values.map(([, value]) => value)]));
     },
     async remove(id) {
       requireRow(await pool.query(`UPDATE public.${table} SET archived_at = now(), modified_date = now()
-        WHERE id = $1 AND archived_at IS NULL RETURNING id`, [id]));
+        WHERE id = $1 AND archived_at IS NULL${parentActive} RETURNING id`, [id]));
     },
     async restore(id) {
       return requireRow(await pool.query(`UPDATE public.${table} SET archived_at = NULL, modified_date = now()

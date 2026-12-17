@@ -14,7 +14,7 @@ En Postman, envía `GET http://127.0.0.1:3001/api/movies`. La respuesta esperada
 
 Para comprobar la búsqueda directamente en la API, usa `GET http://127.0.0.1:3001/api/movies?q=shrek`. El parámetro `q` busca coincidencias parciales por título sin distinguir mayúsculas y minúsculas. La respuesta contiene hasta 20 coincidencias. Un título sin coincidencias devuelve `200 OK` con `[]`.
 
-Las colecciones `/api/movies`, `/api/shows` y `/api/seasons` aceptan `GET` y `POST`. Cada registro se consulta, edita o archiva con `GET`, `PATCH` o `DELETE` sobre `/:id`. Para consultar archivados usa `?status=archived`. `PATCH /:id/restore` restaura un registro. En las colecciones, `page` selecciona páginas de 20 registros. La creación de temporadas exige `tv_show_id`. Archivar una serie oculta sus temporadas en el catálogo sin cambiar sus estados individuales. Las relaciones y el historial de visualización se conservan.
+Las colecciones `/api/movies`, `/api/shows` y `/api/seasons` aceptan `GET` y `POST`. Cada registro se consulta, edita o archiva con `GET`, `PATCH` o `DELETE` sobre `/:id`. Para consultar archivados usa `?status=archived`. `PATCH /:id/restore` restaura un registro. En las colecciones, `page` selecciona páginas de 20 registros. La creación de temporadas exige `tv_show_id`. Archivar una serie oculta sus temporadas en el catálogo, en `/api/seasons` y en `/api/seasons/:id` sin cambiar sus estados individuales; al restaurar la serie vuelven a mostrarse. Crear o reasignar una temporada a una serie inexistente o archivada responde `409 Conflict`. Las relaciones y el historial de visualización se conservan.
 
 `npm start` aplica la migración de archivado y vistas previas a la base existente antes de levantar la API.
 
