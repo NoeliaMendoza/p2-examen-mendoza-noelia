@@ -60,14 +60,7 @@
           "request": {
             "method": "GET",
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{readerToken}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
             "header": [],
             "url": {
@@ -100,14 +93,7 @@
           "request": {
             "method": "GET",
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{readerToken}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
             "header": [],
             "url": {
@@ -146,14 +132,7 @@
           "request": {
             "method": "GET",
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{readerToken}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
             "header": [],
             "url": {
@@ -186,14 +165,7 @@
           "request": {
             "method": "GET",
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{readerToken}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
             "header": [],
             "url": {
@@ -228,14 +200,7 @@
           "request": {
             "method": "GET",
             "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{readerToken}}",
-                  "type": "string"
-                }
-              ]
+              "type": "noauth"
             },
             "header": [],
             "url": {
@@ -249,6 +214,44 @@
               ]
             }
           }
+        },
+        {
+          "name": "Estadísticas de visualización de una serie",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/shows/1/views",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "shows",
+                "1",
+                "views"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 con estadísticas de view_summary', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.have.property('periods');",
+                  "  pm.expect(body).to.have.property('top10');",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -1493,7 +1496,7 @@
       "name": "5. Autenticación y autorización",
       "item": [
         {
-          "name": "Lectura con token de lector → 200",
+          "name": "Sesión con token de lector → 200",
           "event": [
             {
               "listen": "test",
@@ -1521,13 +1524,14 @@
             },
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/movies",
+              "raw": "{{baseUrl}}/api/auth/session",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "movies"
+                "auth",
+                "session"
               ]
             }
           }
@@ -1554,13 +1558,14 @@
             },
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/movies",
+              "raw": "{{baseUrl}}/api/auth/session",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "movies"
+                "auth",
+                "session"
               ]
             }
           }
@@ -1594,13 +1599,14 @@
             },
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/movies",
+              "raw": "{{baseUrl}}/api/auth/session",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "movies"
+                "auth",
+                "session"
               ]
             }
           }
@@ -1634,13 +1640,14 @@
             },
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/movies",
+              "raw": "{{baseUrl}}/api/auth/session",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "movies"
+                "auth",
+                "session"
               ]
             }
           }
@@ -1839,6 +1846,48 @@
               ]
             }
           }
+        },
+        {
+          "name": "Inicio de sesión rechazado por Auth0 → 204 y evento auth.login_failed",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"error\": \"access_denied\",\n  \"connection\": \"google-oauth2\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login-failed",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login-failed"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204: el rechazo queda registrado en Loki', () => pm.response.to.have.status(204));",
+                  "pm.collectionVariables.set('loginFailedRequestId', pm.response.headers.get('X-Request-Id'));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
