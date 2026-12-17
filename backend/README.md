@@ -16,9 +16,13 @@ Para comprobar la búsqueda directamente en la API, usa `GET http://127.0.0.1:30
 
 Las colecciones `/api/movies`, `/api/shows` y `/api/seasons` aceptan `GET` y `POST`. Cada registro se consulta, edita o archiva con `GET`, `PATCH` o `DELETE` sobre `/:id`. Para consultar archivados usa `?status=archived`. `PATCH /:id/restore` restaura un registro. En las colecciones, `page` selecciona páginas de 20 registros. La creación de temporadas exige `tv_show_id`. Archivar una serie oculta sus temporadas en el catálogo, en `/api/seasons` y en `/api/seasons/:id` sin cambiar sus estados individuales; al restaurar la serie vuelven a mostrarse. Crear o reasignar una temporada a una serie inexistente o archivada responde `409 Conflict`. Las relaciones y el historial de visualización se conservan.
 
-`npm start` aplica la migración de archivado y vistas previas a la base existente antes de levantar la API.
+`npm start` aplica las migraciones de archivado, vistas previas y reservas a la base existente antes de levantar la API. Las listas conservan sus respuestas en JSON y exponen `X-Total-Count` y `X-Total-Pages` con los totales del filtro actual.
 
-`GET /api/shows/:id/seasons` devuelve las temporadas de una serie. `GET /api/highlights` muestra hasta cuatro contenidos por horas vistas en la última semana de `view_summary`.
+## Reservas de películas
+
+Con un JWT de usuario válido, `PUT /api/movies/:id/reservation` guarda una reserva personal para una película activa. Devuelve `201` al crearla y `200` si esa cuenta ya la tenía. `GET /api/movies/:id/reservation` consulta su estado, `GET /api/reservations` lista las reservas de la cuenta y `DELETE /api/movies/:id/reservation` cancela una reserva propia. La identidad se toma del JWT. Este registro del catálogo no incluye funciones de cine, cupos ni cobros.
+
+`GET /api/shows/:id/seasons` devuelve las temporadas de una serie. `GET /api/movies/:id/views` y `GET /api/shows/:id/views` devuelven las estadísticas de `view_summary` del título: semanas en el Top 10, mejor posición, mejor semana y totales semestrales. Los periodos semanales y semestrales no se suman porque se superponen. Como `tv_show.release_date` está vacío en NetflixDB, las series incluyen `first_release_date`, la fecha de su primera temporada activa. `GET /api/highlights` muestra hasta diez contenidos por horas vistas en la última semana de `view_summary`.
 
 Los endpoints se ejecutan en localhost. Configura la [autenticación con Auth0 y las pruebas de permisos](AUTH0.md) antes de usar la administración.
 

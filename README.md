@@ -87,14 +87,15 @@ Se eligió PostgreSQL. Docker Compose monta el script original `netflixdb-postgr
 
 ### Modificaciones al esquema
 
-La migración [`001_archivado_y_vistas.sql`](database/migrations/001_archivado_y_vistas.sql) es idempotente y la API la aplica al arrancar:
+Las migraciones [`001_archivado_y_vistas.sql`](database/migrations/001_archivado_y_vistas.sql) y [`002_reservas.sql`](database/migrations/002_reservas.sql) son idempotentes y la API las aplica al arrancar:
 
 | Cambio | Propósito |
 | --- | --- |
 | `archived_at timestamptz` en `movie`, `tv_show` y `season` | Borrado lógico de los registros. |
 | `preview_url text` en `movie` | Imagen de vista previa opcional (HTTPS). |
+| Tabla `movie_reservation` (`movie_id` → `movie.id`, `user_sub`, `reserved_at`) | Reservas de películas por usuario. La clave primaria (`movie_id`, `user_sub`) impide reservas duplicadas. |
 
-Los usuarios, roles y permisos se administran en Auth0 y no en la base de datos, por lo que no se agregaron tablas para ellos.
+Los usuarios, roles y permisos se administran en Auth0 y no en la base de datos. Las reservas guardan solo el identificador `sub` del token, sin correo ni nombre.
 
 ### Estrategia de eliminación
 
@@ -161,7 +162,7 @@ Si las variables de Auth0 no están definidas, la API arranca en modo local de s
 | GET | `/api/auth/session` | JWT válido | Permisos de la sesión actual. |
 | POST | `/api/auth/logout` | JWT válido | Registro del cierre de sesión. |
 
-En la interfaz se distinguen dos roles definidos en Auth0: **Lector** (`read:catalog`), que consulta el catálogo, y **Administrador** (`read:catalog` y `manage:catalog`), que además accede al módulo de administración.
+El catálogo activo se puede consultar sin cuenta. Las sesiones autenticadas distinguen **Lector** (`read:catalog`) y **Administrador** (`read:catalog` y `manage:catalog`). Solo la administración y la consulta de archivados requieren el permiso `manage:catalog`.
 
 ## 8. Principios SOLID y patrones de diseño
 
@@ -205,6 +206,7 @@ Cada solicitud recibe un identificador (`X-Request-Id`) que se propaga a todos s
 | --- | --- |
 | `request.started` / `request.finished` | Solicitud recibida y finalizada, con código HTTP y duración. |
 | `auth.session` / `auth.logout` | Inicio de sesión validado y cierre de sesión. |
+| `auth.login_failed` | Inicio de sesión rechazado por Auth0 (por ejemplo `access_denied`), informado por la SPA con el código OAuth y la conexión. |
 | `auth.denied` | Acceso rechazado, con su motivo: `missing_token`, `invalid_token`, `token_expired`, `invalid_request` o `insufficient_permission`. |
 | `catalog.changed` | Creación, modificación, archivado o restauración de un registro. |
 | `series.registration` | Resultado de la transacción: `commit` o `rollback`. |
@@ -219,11 +221,13 @@ Consultas de ejemplo en **Grafana → Explore → Loki**:
 {service_name="videoteca-api"} | json | event="auth.denied"
 ```
 
-Los inicios de sesión rechazados en la página de Auth0, antes de que la aplicación reciba un token, se consultan en **Auth0 → Monitoring → Logs**. Más detalles en [observability/README.md](observability/README.md).
+Cuando Auth0 rechaza un inicio de sesión y regresa a la aplicación con un error, la SPA lo informa a `POST /api/auth/login-failed` y queda registrado como `auth.login_failed`. Solo se aceptan el código de error OAuth y el nombre de la conexión, validados con una expresión regular, para no registrar texto libre ni datos personales. Los intentos que no regresan a la aplicación (por ejemplo, una contraseña incorrecta que el usuario corrige en la misma página) quedan en **Auth0 → Monitoring → Logs**.
+
+El archivo [`observability/grafana-dashboard.json`](observability/grafana-dashboard.json) es un tablero importable con el total de solicitudes, errores, accesos denegados por motivo, códigos HTTP en el tiempo, la duración p95 por operación, los cambios del catálogo y un filtro por `X-Request-Id`. Más detalles en [observability/README.md](observability/README.md).
 
 ## 12. Pruebas
 
-- **Automatizadas:** `npm --prefix backend test` verifica la firma RS256, el emisor, la audiencia, la expiración y los permisos del JWT con claves generadas localmente, la clasificación de los accesos denegados, la ausencia del token en los logs y la respuesta controlada ante un fallo interno.
+- **Automatizadas:** `npm --prefix backend test` verifica la firma RS256, el emisor, la audiencia, la expiración y los permisos del JWT con claves generadas localmente, la clasificación de los accesos denegados, la ausencia del token en los logs, el registro de inicios de sesión rechazados y la respuesta controlada ante un fallo interno.
 - **Funcionales:** la colección [`postman/videoteca.postman_collection.json`](postman/videoteca.postman_collection.json) cubre el catálogo, los tres CRUD, los escenarios 200/401/403, la transacción con `COMMIT` y `ROLLBACK` y los errores 400, 404, 409 y 500. Los tokens se asignan como variables locales y no se incluyen en el repositorio.
 
 ## 13. Seguridad de la información
@@ -232,4 +236,4 @@ Las contraseñas, secretos y tokens se mantienen fuera del repositorio. El archi
 
 ## 14. Créditos
 
-NetflixDB es un proyecto de Luis Rocha distribuido bajo [su licencia](https://github.com/lerocha/netflixdb/blob/main/LICENSE). Los scripts conservan su atribución original. Las imágenes ilustrativas provienen de Pexels; sus fuentes se indican en [frontend/README.md](frontend/README.md).
+NetflixDB es un proyecto de Luis Rocha distribuido bajo [su licencia](https://github.com/lerocha/netflixdb/blob/main/LICENSE). Los scripts conservan su atribución original. Las fotografías del catálogo y del inicio de sesión provienen de Pexels. Sus fuentes se indican en [frontend/README.md](frontend/README.md).

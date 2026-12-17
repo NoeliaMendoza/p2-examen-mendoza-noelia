@@ -7,6 +7,7 @@ Como en **Clase 06 ESPE Access**, Express usa `express-oauth2-jwt-bearer` para c
 1. En **Applications → Applications**, crea **Videoteca Web** como **Single Page Application**. Copia el dominio y el Client ID. En **Allowed Callback URLs**, **Allowed Logout URLs** y **Allowed Web Origins** pon `http://127.0.0.1:5173`. Usa ese mismo host al abrir React.
 2. En **Applications → APIs**, crea **Videoteca API** con el identificador `https://videoteca-api` y firma **RS256**. Añade los permisos `read:catalog` y `manage:catalog`. En la configuración de la API, activa **Enable RBAC** y **Add Permissions in the Access Token**.
 3. En **Authentication → Social**, habilita [las conexiones de Google y GitHub](#conectar-google-y-github) para Videoteca Web.
+   Para el acceso con correo y contraseña, en **Authentication → Database → Username-Password-Authentication → Applications** habilita Videoteca Web. Los usuarios se registran desde la pantalla de Auth0 con **Sign up** o se crean en **User Management → Users**. Auth0 almacena las contraseñas; la aplicación nunca las recibe.
 4. En **User Management → Roles**, crea **Lector** con `read:catalog` y **Administrador** con ambos permisos. Inicia sesión una vez con cada cuenta de prueba para que aparezcan en **Users** y asigna el rol correspondiente. Cierra sesión y vuelve a iniciarla después de la asignación para recibir un JWT actualizado.
 
 Referencias: [Auth0 para React](https://auth0.com/docs/quickstart/spa/react), [API Express](https://auth0.com/docs/quickstart/backend/nodejs), [RBAC](https://auth0.com/docs/manage-users/access-control/configure-core-rbac/enable-role-based-access-control-for-apis) y [conexión de Google](https://auth0.com/docs/authenticate/identity-providers/social-identity-providers/google).
@@ -34,14 +35,16 @@ Los tres datos se guardan una vez en el `.env` de la raíz del proyecto. Si toda
 
 Desde `backend`, ejecuta `npm ci` y `npm start`. Desde `frontend`, ejecuta `npm ci` y `npm run dev`. Reinicia ambos procesos si ya estaban abiertos. Vite incorpora únicamente estos tres valores públicos de Auth0 al navegador. La SPA usa PKCE. Mantén fuera de Git el `.env` y evita mostrar credenciales en las capturas.
 
-Sin configurar Auth0, Express permite consultar el catálogo local. La administración, las consultas de archivados y la comprobación de sesión devuelven `503`. Con Auth0 configurado, el catálogo requiere `read:catalog`; las escrituras y los archivados requieren `manage:catalog`.
+El catálogo activo es público. Las escrituras y las consultas de archivados requieren un JWT válido con `manage:catalog`. Sin configurar Auth0, estas operaciones y la comprobación de sesión devuelven `503`.
+
+Las cuentas de correo, Google o GitHub que inician sesión por la SPA de Videoteca reciben `read:catalog` como permiso predeterminado de la aplicación. Ese acceso se decide en Express después de validar el JWT y comprobar a qué cliente se emitió. La asignación explícita del rol Lector en el panel es opcional. Para administrar, asigna el rol Administrador en Auth0 y vuelve a iniciar sesión.
 
 ## Probar en el navegador
 
-1. Abre [Videoteca](http://127.0.0.1:5173) y pulsa **Continuar con Google** o **Continuar con GitHub**.
+1. Abre [Videoteca](http://127.0.0.1:5173) en una ventana privada. Busca un título y abre su ficha sin iniciar sesión. Para probar una cuenta, pulsa **Iniciar sesión** y elige **Google** o **GitHub**.
 2. Con la cuenta lectora, captura **Lector**, el catálogo cargado y la barra de navegación.
 3. Cierra sesión. Con la cuenta administradora, captura **Administrador** y la pantalla **Administración**. Crea o archiva un registro de prueba para demostrar una escritura autorizada.
-4. Pulsa **Cerrar sesión** y captura el regreso a la pantalla de acceso. Usa perfiles de navegador distintos si el proveedor mantiene iniciada otra cuenta.
+4. Pulsa **Cerrar sesión** y comprueba que vuelves al catálogo y desaparece **Administración**. Usa perfiles de navegador distintos si el proveedor mantiene iniciada otra cuenta.
 
 ## Probar los códigos HTTP en Postman
 
@@ -59,9 +62,10 @@ Las rutas de la tabla parten de `http://127.0.0.1:3001`. Para los POST, usa **Bo
 
 | Captura | Solicitud | Resultado esperado |
 | --- | --- | --- |
-| Lectura autorizada | `GET /api/movies` con token del lector | `200 OK` y el catálogo. |
-| Sin credenciales | `GET /api/movies` con **No Auth** | `401 Unauthorized`. |
-| JWT inválido | `GET /api/movies` con **Bearer Token** y el texto `token-invalido` | `401 Unauthorized`. Para demostrar expiración, repite con un access token que ya venció. |
+| Catálogo público | `GET /api/movies` con **No Auth** | `200 OK` y el catálogo. |
+| Sesión válida del lector | `GET /api/auth/session` con token del lector | `200 OK` con su permiso. |
+| Sin credenciales | `GET /api/auth/session` con **No Auth** | `401 Unauthorized`. |
+| JWT inválido | `GET /api/auth/session` con **Bearer Token** y el texto `token-invalido` | `401 Unauthorized`. Para demostrar expiración, repite con un access token que ya venció. |
 | Escritura del lector | `POST /api/movies` con token del lector | `403 Forbidden`, sin alta en el catálogo. |
 | Escritura del administrador | `POST /api/movies` con token del administrador | `201 Created` con el ID del registro. |
 
