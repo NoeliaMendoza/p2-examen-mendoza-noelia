@@ -23,8 +23,9 @@ async function start(t, access) {
   const events = [];
   const writes = [];
   const record = { id: '7', title: 'Registro de prueba' };
+  let failure;
   const repository = {
-    list: async () => ({ rows: [record], hasNext: false }),
+    list: async () => { if (failure) throw failure; return { rows: [record], hasNext: false }; },
     get: async () => record,
     create: async () => (writes.push('create'), record),
     update: async () => (writes.push('update'), record),
@@ -42,6 +43,7 @@ async function start(t, access) {
   const url = 'http://127.0.0.1:' + server.address().port + '/api/';
   return {
     events, writes,
+    fail(error) { failure = error; },
     request(path, jwt, method = 'GET') {
       return fetch(url + path, { method, headers: jwt ? { Authorization: 'Bearer ' + jwt } : {} });
     },
@@ -76,6 +78,12 @@ test('JWT RS256 y permisos en rutas de lectura y administración', async t => {
   assert.deepEqual(await session.json(), { permissions: ['read:catalog'] });
   assert.ok(events.some(event => event.event === 'auth.session' && event.requestId === session.headers.get('x-request-id')));
   assert.ok(events.some(event => event.event === 'auth.denied' && event.status === 403));
+  const reasons = new Set(events.filter(event => event.event === 'auth.denied').map(event => event.reason));
+  for (const reason of ['missing_token', 'invalid_token', 'token_expired', 'insufficient_permission']) {
+    assert.ok(reasons.has(reason), 'falta el motivo ' + reason);
+  }
+  assert.ok(events.some(event => event.event === 'catalog.changed' && event.user === 'test-user'));
+  assert.ok(events.every(event => !JSON.stringify(event).includes(admin)), 'un evento contiene el token');
   assert.equal((await request('auth/logout', reader, 'POST')).status, 204);
 });
 
@@ -86,4 +94,17 @@ test('sin configurar Auth0, el catálogo local es de solo lectura', async t => {
   assert.equal((await request('movies', undefined, 'POST')).status, 503);
   assert.equal((await request('auth/session')).status, 503);
   assert.deepEqual(writes, []);
+});
+
+test('un fallo interno responde 500 sin detalles y registra la causa', async t => {
+  const { request, events, fail } = await start(t, createAccess(null));
+  fail(new Error('conexión rechazada por PostgreSQL'));
+  const response = await request('movies');
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { message: 'No se pudo procesar la solicitud.' });
+  const error = events.find(event => event.event === 'request.error');
+  assert.equal(error.level, 'error');
+  assert.equal(error.errorMessage, 'conexión rechazada por PostgreSQL');
+  assert.match(error.stack, /Error: conexión rechazada/);
+  assert.equal(error.requestId, response.headers.get('x-request-id'));
 });
