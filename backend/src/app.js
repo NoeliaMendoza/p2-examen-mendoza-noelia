@@ -46,12 +46,39 @@ export function createApp(catalog, publish = createEvents(), access = createAcce
       user: userOf(req), permissions });
     res.set('Cache-Control', 'no-store').json({ permissions });
   });
+  // Auth0 rechaza algunos inicios de sesión antes de emitir un token y devuelve el error a la SPA.
+  // La SPA informa solo el código OAuth y la conexión para que el rechazo quede registrado en Loki.
+  app.post('/api/auth/login-failed', express.json({ limit: '1kb' }), (req, res) => {
+    const { error, connection } = req.body ?? {};
+    const clean = value => typeof value === 'string' && /^[a-z0-9_|-]{1,64}$/i.test(value) ? value : undefined;
+    publish({ event: 'auth.login_failed', requestId: req.requestId, level: 'warn', operation: 'auth.login',
+      outcome: 'rejected', reason: clean(error) ?? 'unknown', connection: clean(connection) });
+    res.status(204).end();
+  });
   app.post('/api/auth/logout', access.verify, (req, res) => {
     publish({ event: 'auth.logout', requestId: req.requestId, operation: 'auth.logout', outcome: 'requested', user: userOf(req) });
     res.status(204).end();
   });
 
-  app.get('/api/highlights', ...access.read, async (req, res) => res.json(await catalog.highlights()));
+  app.get('/api/highlights', async (req, res) => res.json(await catalog.highlights()));
+  app.get('/api/reservations', ...access.reserve, async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await catalog.listReservations(userOf(req)));
+  });
+  app.get('/api/movies/:id/reservation', ...access.reserve, async (req, res) => {
+    const status = await catalog.movieReservation(identifier(req.params.id), userOf(req));
+    res.set('Cache-Control', 'no-store').json(status);
+  });
+  app.put('/api/movies/:id/reservation', ...access.reserve, async (req, res) => {
+    const movieId = identifier(req.params.id);
+    const { reserved, created } = await catalog.reserveMovie(movieId, userOf(req));
+    if (created) publish({ event: 'movie.reserved', requestId: req.requestId, operation: 'movie.reserve',
+      outcome: 'success', recordId: movieId, user: userOf(req) });
+    res.set('Cache-Control', 'no-store').status(created ? 201 : 200).json({ reserved });
+  });
+  app.delete('/api/movies/:id/reservation', ...access.reserve, async (req, res) => {
+    await catalog.cancelReservation(identifier(req.params.id), userOf(req));
+    res.status(204).end();
+  });
   app.post('/api/shows/with-first-season', ...access.manage, parseBody, async (req, res) => {
     const result = await catalog.registerShow(req.body, ({ outcome, ...details }) => publish({
       event: 'series.registration', requestId: req.requestId, operation: 'show.create_with_first_season',
@@ -60,7 +87,14 @@ export function createApp(catalog, publish = createEvents(), access = createAcce
     }));
     res.status(201).json(result);
   });
-  app.get('/api/shows/:id/seasons', ...access.read, async (req, res) => {
+  for (const type of ['movies', 'shows']) {
+    app.get('/api/' + type + '/:id/views', async (req, res) => {
+      const id = identifier(req.params.id);
+      await catalog[type].get(id);
+      res.json(await catalog.viewingStats(type, id));
+    });
+  }
+  app.get('/api/shows/:id/seasons', async (req, res) => {
     const id = identifier(req.params.id);
     await catalog.shows.get(id);
     res.json(await catalog.seasonsOf(id));
@@ -69,16 +103,17 @@ export function createApp(catalog, publish = createEvents(), access = createAcce
   for (const name of Object.keys(resources)) {
     const model = catalog[name];
     const path = '/api/' + name;
-    app.get(path, ...access.read, access.archived, async (req, res) => {
+    app.get(path, access.archived, async (req, res) => {
       const { q = '', page = '1', status = 'active' } = req.query;
       if (typeof q !== 'string' || q.length > 120 || typeof page !== 'string' || !/^[1-9]\d{0,4}$/.test(page)) {
         throw new CatalogError(400, 'Usa un título de hasta 120 caracteres y una página válida.');
       }
       if (status !== 'active' && status !== 'archived') throw new CatalogError(400, 'Estado inválido.');
       const result = await model.list(q.trim(), Number(page), status === 'archived');
-      res.set('X-Has-Next-Page', String(result.hasNext)).json(result.rows);
+      res.set({ 'X-Has-Next-Page': String(result.hasNext), 'X-Total-Count': String(result.total),
+        'X-Total-Pages': String(result.pages) }).json(result.rows);
     });
-    app.get(path + '/:id', ...access.read, access.archived,
+    app.get(path + '/:id', access.archived,
       async (req, res) => res.json(await model.get(identifier(req.params.id), req.query.status === 'archived')));
     function recordChange(req, action, id) {
       publish({ event: 'catalog.changed', requestId: req.requestId,

@@ -16,12 +16,24 @@ function authSettings() {
 
 export function permissionsOf(req) {
   const permissions = req.auth?.payload?.permissions;
-  return Array.isArray(permissions) ? permissions : [];
+  const assigned = Array.isArray(permissions) ? permissions : [];
+  return req.defaultCatalogReader && !assigned.includes(READ_CATALOG) ? [...assigned, READ_CATALOG] : assigned;
 }
 
-export function createAccess(settings = authSettings()) {
+export function createAccess(settings = authSettings(), spaClientId = process.env.AUTH0_CLIENT_ID?.trim()) {
   const unavailable = (req, res, next) => next(new CatalogError(503, 'La administración requiere configurar Auth0.'));
-  const verify = settings ? auth({ ...settings, tokenSigningAlg: 'RS256', clockTolerance: 5 }) : unavailable;
+  const verifyJwt = settings ? auth({ ...settings, tokenSigningAlg: 'RS256', clockTolerance: 5 }) : unavailable;
+  function verify(req, res, next) {
+    return verifyJwt(req, res, error => {
+      if (error) return next(error);
+      const { sub, azp, client_id: clientId, gty } = req.auth.payload;
+      // Default reader applies only to a user authenticated through our SPA.
+      req.defaultCatalogReader = Boolean(spaClientId && (azp ?? clientId) === spaClientId
+        && /^(auth0|google-oauth2|github)\|[^\s]+$/.test(sub ?? '')
+        && gty !== 'client-credentials');
+      next();
+    });
+  }
   function requirePermission(permission) {
     return (req, res, next) => {
       if (!permissionsOf(req).includes(permission)) {
@@ -31,17 +43,22 @@ export function createAccess(settings = authSettings()) {
     };
   }
 
-  const read = requirePermission(READ_CATALOG);
   const manage = requirePermission(MANAGE_CATALOG);
   return {
     verify,
-    read: settings ? [verify, read] : [],
     manage: [verify, manage],
+    reserve: [verify, (req, res, next) => {
+      const { sub, gty } = req.auth.payload;
+      const permissions = permissionsOf(req);
+      if (typeof sub !== 'string' || !sub || gty === 'client-credentials' || sub.endsWith('@clients') ||
+          !permissions.some(permission => permission === READ_CATALOG || permission === MANAGE_CATALOG)) {
+        return next(new CatalogError(403, 'Tu cuenta no tiene permiso para reservar.'));
+      }
+      next();
+    }],
     archived(req, res, next) {
       if (req.query.status !== 'archived') return next();
-      if (!settings) return unavailable(req, res, next);
-      // With Auth0 configured, the read guard already verified this request.
-      manage(req, res, next);
+      return verify(req, res, error => error ? next(error) : manage(req, res, next));
     },
   };
 }

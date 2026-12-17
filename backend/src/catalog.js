@@ -2,9 +2,14 @@ import { CatalogError } from './catalog-error.js';
 import { createShowRegistration } from './show-registration.js';
 
 const common = { title: 255, original_title: 255, release_date: 'date' };
+const pageSize = 20;
 export const resources = {
   movies: { table: 'movie', fields: { ...common, runtime: 'number', locale: 10, available_globally: 'boolean', preview_url: 'url' } },
-  shows: { table: 'tv_show', fields: { ...common, locale: 10, available_globally: 'boolean' } },
+  shows: {
+    table: 'tv_show', fields: { ...common, locale: 10, available_globally: 'boolean' },
+    // tv_show.release_date está vacío en toda NetflixDB: se informa el estreno de la primera temporada activa.
+    computed: ['(SELECT min(s.release_date)::text FROM public.season s WHERE s.tv_show_id = tv_show.id AND s.archived_at IS NULL) AS first_release_date'],
+  },
   seasons: {
     table: 'season', fields: { ...common, runtime: 'number', season_number: 'number', tv_show_id: 'id' },
     parent: { table: 'tv_show', column: 'tv_show_id', missing: 'La serie seleccionada no existe o está archivada.' },
@@ -46,7 +51,7 @@ function requireRow(result) {
   return result.rows[0];
 }
 
-function createRepository(pool, { table, fields, parent }) {
+function createRepository(pool, { table, fields, parent, computed = [] }) {
   // Una temporada deja de estar visible cuando su serie se archiva, aunque conserve su propio estado.
   const parentActive = parent ? ` AND NOT EXISTS (SELECT 1 FROM public.${parent.table} p
     WHERE p.id = ${table}.${parent.column} AND p.archived_at IS NOT NULL)` : '';
@@ -56,7 +61,7 @@ function createRepository(pool, { table, fields, parent }) {
     const { rows } = await pool.query(`SELECT 1 FROM public.${parent.table} WHERE id = $1 AND archived_at IS NULL`, [entry[1]]);
     if (!rows.length) throw new CatalogError(409, parent.missing);
   }
-  const columns = ['id', 'archived_at', ...Object.keys(fields).map(name => name === 'release_date' ? 'release_date::text AS release_date' : name)].join(', ');
+  const columns = ['id', 'archived_at', 'created_date', 'modified_date', ...Object.keys(fields).map(name => name === 'release_date' ? 'release_date::text AS release_date' : name), ...computed].join(', ');
   function parseBody(body, creating) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new CatalogError(400, 'Envía el registro en JSON.');
     const names = Object.keys(body);
@@ -68,12 +73,17 @@ function createRepository(pool, { table, fields, parent }) {
   }
   return {
     async list(title, page, archived = false) {
+      const filter = `WHERE (archived_at IS NOT NULL) = $3${archived ? '' : parentActive}
+        AND ($1 = '' OR strpos(lower(title), lower($1)) > 0)`;
       const { rows } = await pool.query(
-        `SELECT ${columns} FROM public.${table}
-         WHERE (archived_at IS NOT NULL) = $3${archived ? '' : parentActive}
-           AND ($1 = '' OR strpos(lower(title), lower($1)) > 0)
-         ORDER BY id LIMIT 21 OFFSET $2`, [title, (page - 1) * 20, archived]);
-      return { rows: rows.slice(0, 20), hasNext: rows.length > 20 };
+        `SELECT totals.total, entries.*
+         FROM (SELECT count(*) AS total FROM public.${table} ${filter}) totals
+         LEFT JOIN (SELECT ${columns} FROM public.${table} ${filter}
+           ORDER BY id LIMIT ${pageSize} OFFSET $2) entries ON true
+         ORDER BY entries.id`, [title, (page - 1) * pageSize, archived]);
+      const total = Number(rows[0].total);
+      const pages = Math.ceil(total / pageSize);
+      return { rows: rows.flatMap(({ total: _total, ...row }) => row.id == null ? [] : [row]), total, pages, hasNext: page < pages };
     },
     async get(id, archived = false) {
       return requireRow(await pool.query(`SELECT ${columns} FROM public.${table} WHERE id = $1 AND (archived_at IS NOT NULL) = $2${archived ? '' : parentActive}`, [id, archived]));
@@ -113,16 +123,58 @@ export function createCatalog(pool) {
       shows: createRepository(client, resources.shows),
       seasons: createRepository(client, resources.seasons),
     })),
+    async movieReservation(movieId, userSub) {
+      return requireRow(await pool.query(`SELECT EXISTS (
+          SELECT 1 FROM public.movie_reservation WHERE movie_id = m.id AND user_sub = $2
+        ) AS reserved FROM public.movie m WHERE m.id = $1 AND m.archived_at IS NULL`, [movieId, userSub]));
+    },
+    async reserveMovie(movieId, userSub) {
+      return requireRow(await pool.query(`WITH movie AS (
+          SELECT id FROM public.movie WHERE id = $1 AND archived_at IS NULL FOR SHARE
+        ), inserted AS (
+          INSERT INTO public.movie_reservation (movie_id, user_sub)
+          SELECT id, $2 FROM movie ON CONFLICT (movie_id, user_sub) DO NOTHING
+          RETURNING movie_id
+        ) SELECT true AS reserved, EXISTS (SELECT 1 FROM inserted) AS created FROM movie`, [movieId, userSub]));
+    },
+    async listReservations(userSub) {
+      const { rows } = await pool.query(`SELECT m.id AS movie_id, m.title, m.preview_url, m.archived_at,
+          m.release_date::text AS release_date, m.runtime, r.reserved_at
+        FROM public.movie_reservation r JOIN public.movie m ON m.id = r.movie_id
+        WHERE r.user_sub = $1 ORDER BY r.reserved_at DESC, r.movie_id`, [userSub]);
+      return rows;
+    },
+    async cancelReservation(movieId, userSub) {
+      await pool.query('DELETE FROM public.movie_reservation WHERE movie_id = $1 AND user_sub = $2', [movieId, userSub]);
+    },
     async seasonsOf(showId) {
-      const { rows } = await pool.query(`SELECT id, title, season_number, release_date::text AS release_date, runtime
+      const { rows } = await pool.query(`SELECT id, title, original_title, season_number, release_date::text AS release_date, runtime
         FROM public.season WHERE tv_show_id = $1 AND archived_at IS NULL ORDER BY season_number NULLS LAST, id`, [showId]);
       return rows;
+    },
+    // Estadísticas de view_summary de una película o de todas las temporadas activas de una serie.
+    // Los periodos semestrales y semanales no se suman entre sí porque cubren las mismas fechas.
+    async viewingStats(type, id) {
+      const scope = type === 'movies'
+        ? 'vs.movie_id = $1'
+        : 'vs.season_id IN (SELECT s.id FROM public.season s WHERE s.tv_show_id = $1 AND s.archived_at IS NULL)';
+      const [periods, weekly] = await Promise.all([
+        pool.query(`SELECT vs.start_date::text AS start_date, vs.end_date::text AS end_date,
+            sum(vs.hours_viewed)::bigint AS hours_viewed, sum(vs.views)::bigint AS views
+          FROM public.view_summary vs WHERE ${scope} AND vs.duration = 'SEMI_ANNUALLY'
+          GROUP BY vs.start_date, vs.end_date ORDER BY vs.start_date`, [id]),
+        pool.query(`SELECT count(DISTINCT vs.end_date)::int AS weeks, min(vs.view_rank) AS best_rank,
+            min(vs.start_date)::text AS first_week, max(vs.end_date)::text AS last_week,
+            max(vs.hours_viewed) AS best_week_hours
+          FROM public.view_summary vs WHERE ${scope} AND vs.duration = 'WEEKLY'`, [id]),
+      ]);
+      return { periods: periods.rows, top10: weekly.rows[0].weeks ? weekly.rows[0] : null };
     },
     async highlights() {
       const { rows } = await pool.query(`WITH latest AS (
           SELECT max(end_date) AS end_date FROM public.view_summary WHERE duration = 'WEEKLY'
         )
-        SELECT vs.id, COALESCE(m.title, sh.title, s.title) AS title,
+        SELECT vs.id, m.id AS movie_id, sh.id AS show_id, COALESCE(m.title, sh.title, s.title) AS title,
           CASE WHEN m.id IS NOT NULL THEN 'Película' ELSE 'Serie' END AS kind,
           s.season_number, vs.views, vs.hours_viewed, vs.start_date::text, vs.end_date::text
         FROM public.view_summary vs JOIN latest USING (end_date)
@@ -131,7 +183,7 @@ export function createCatalog(pool) {
         LEFT JOIN public.tv_show sh ON sh.id = s.tv_show_id
         WHERE vs.duration = 'WEEKLY' AND COALESCE(m.title, sh.title, s.title) IS NOT NULL
           AND m.archived_at IS NULL AND s.archived_at IS NULL AND sh.archived_at IS NULL
-        ORDER BY vs.hours_viewed DESC, vs.id LIMIT 4`);
+        ORDER BY vs.hours_viewed DESC, vs.id LIMIT 10`);
       return rows;
     },
   };
