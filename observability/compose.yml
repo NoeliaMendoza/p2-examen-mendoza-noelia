@@ -1,0 +1,17 @@
+name: videoteca-observabilidad
+
+services:
+  lgtm:
+    image: grafana/otel-lgtm:0.43.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Define GRAFANA_PASSWORD en el archivo .env de la raíz}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports:
+      - '127.0.0.1:3030:3000'
+      - '127.0.0.1:14318:4318'
+    volumes:
+      - lgtm_data:/data
+
+volumes:
+  lgtm_data:
