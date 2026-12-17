@@ -1,0 +1,27 @@
+name: p2_examen_noelia_mendoza
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: netflixdb
+      POSTGRES_USER: netflix
+      POSTGRES_PASSWORD: ${NETFLIXDB_PASSWORD:?Define NETFLIXDB_PASSWORD en el archivo .env}
+    ports:
+      - "127.0.0.1:${NETFLIXDB_PORT:-5432}:5432"
+    volumes:
+      - netflix_data:/var/lib/postgresql/data
+      - type: bind
+        source: ./source/netflixdb-postgres.sql
+        target: /docker-entrypoint-initdb.d/10-netflixdb.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "netflix", "-d", "netflixdb"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  netflix_data:
