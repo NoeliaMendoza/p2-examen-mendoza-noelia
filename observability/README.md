@@ -17,6 +17,16 @@ Grafana usa el puerto local `3030` y OTLP/HTTP usa `14318`, ambos enlazados a `1
 
 Abre [Grafana](http://127.0.0.1:3030), entra como `admin` con el valor de `GRAFANA_PASSWORD` del `.env` de la raíz y selecciona **Explore → Loki → Code**. Puedes seleccionar **Últimos 15 minutos** para las siguientes pruebas.
 
+## Tablero
+
+Importa [grafana-dashboard.json](grafana-dashboard.json) en **Dashboards → New → Import → Upload dashboard JSON file**. El tablero **Videoteca API: observabilidad** muestra:
+
+- Totales de solicitudes, errores, accesos denegados e inicios de sesión rechazados.
+- Solicitudes por código HTTP y duración p95 por operación a lo largo del tiempo.
+- Accesos denegados por motivo, eventos de sesión y cambios del catálogo.
+- Los registros de advertencias y errores.
+- Los eventos de una solicitud: pega su `X-Request-Id` en el campo de la parte superior.
+
 ## Pruebas y capturas
 
 1. Desde Postman, envía `GET http://127.0.0.1:3001/api/movies`. En Grafana, muestra los eventos de la API:
@@ -25,7 +35,7 @@ Abre [Grafana](http://127.0.0.1:3030), entra como `admin` con el valor de `GRAFA
    {service_name="videoteca-api"} | json
    ```
 
-2. Para generar un error controlado sin modificar los datos, envía `GET http://127.0.0.1:3001/api/shows/abc` con las credenciales de lector o administrador si Auth0 está configurado. Comprueba el `400` y copia el encabezado `X-Request-Id`. En Grafana, reemplaza `PEGA_EL_ID` por ese valor:
+2. Para generar un error controlado sin modificar los datos, envía `GET http://127.0.0.1:3001/api/shows/abc`. Comprueba el `400` y copia el encabezado `X-Request-Id`. En Grafana, reemplaza `PEGA_EL_ID` por ese valor:
 
    ```logql
    {service_name="videoteca-api"} | json | requestId="PEGA_EL_ID"
@@ -42,3 +52,9 @@ Abre [Grafana](http://127.0.0.1:3030), entra como `admin` con el valor de `GRAFA
 `catalog.changed` registra altas, modificaciones, archivados y restauraciones. `series.registration` registra `commit` o `rollback`. Con Auth0 configurado, `auth.session`, `auth.logout` y `auth.denied` registran la validación de sesión, la solicitud de cierre y el rechazo de credenciales o permisos. Consulta la [matriz de permisos](../backend/AUTH0.md#probar-los-códigos-http-en-postman) para generar estos eventos.
 
 Referencias: [Grafana Docker OpenTelemetry LGTM](https://grafana.com/docs/opentelemetry/docker-lgtm/) y [especificación OTLP](https://opentelemetry.io/docs/specs/otlp/).
+
+4. Para ver un inicio de sesión rechazado, cancela la autorización en la pantalla de consentimiento de Google o GitHub. Auth0 regresa a la aplicación con `access_denied` y la SPA lo informa a la API:
+
+   ```logql
+   {service_name="videoteca-api"} | json | event=~"auth.session|auth.login_failed|auth.denied"
+   ```
