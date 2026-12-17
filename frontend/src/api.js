@@ -16,7 +16,8 @@ export async function api(path, { body, token, withPage = false, ...options } = 
     throw new Error('Esta ruta no está disponible. Reinicia el backend con npm start.');
   }
   if (!response.ok || data === null) throw new Error(data?.message || 'No se pudo completar la solicitud.');
-  return withPage ? { data, hasNext: response.headers.get('X-Has-Next-Page') === 'true' } : data;
+  return withPage ? { data, hasNext: response.headers.get('X-Has-Next-Page') === 'true',
+    total: response.headers.get('X-Total-Count'), pages: response.headers.get('X-Total-Pages') } : data;
 }
 
 export function useApi() {
@@ -27,19 +28,20 @@ export function useApi() {
   }, [accessToken, isAuthenticated]);
 }
 
-export function useData(path, revision = 0) {
-  const api = useApi();
+export function useData(path, revision = 0, { publicRead = false } = {}) {
+  const authenticatedApi = useApi();
+  const request = publicRead ? api : authenticatedApi;
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    api(path, { signal: controller.signal, withPage: true }).then(result => {
+    request(path, { signal: controller.signal, withPage: true }).then(result => {
       if (!controller.signal.aborted) setResult({ path, revision, ...result });
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ path, revision, error: error.message });
     });
     return () => controller.abort();
-  }, [api, path, revision]);
+  }, [request, path, revision]);
   return result?.path === path && result.revision === revision ? result : null;
 }
 
